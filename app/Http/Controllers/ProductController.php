@@ -8,6 +8,10 @@ use App\Models\History;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 
+// Import Driver dan ImageManager untuk Intervention Image v3
+use Intervention\Image\ImageManager;
+use Intervention\Image\Drivers\Gd\Driver;
+
 class ProductController extends Controller
 {
     // Halaman Dalam Gudang (Daftar Produk, Filter, Sorting, Search, Pagination)
@@ -64,11 +68,11 @@ class ProductController extends Controller
             'color' => 'nullable|string|max:50',
             'price' => 'required|numeric|min:0',
             'stock' => 'required|integer|min:0',
-            'photo' => 'nullable|image|mimes:jpg,jpeg,png|max:2048',
+            'photo' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:5120', // Maksimal 5MB input
         ]);
 
         if ($request->hasFile('photo')) {
-            $validated['photo'] = $request->file('photo')->store('products', 'public');
+            $validated['photo'] = $this->processAndSaveImage($request->file('photo'));
         }
 
         $warehouse->products()->create($validated);
@@ -76,7 +80,7 @@ class ProductController extends Controller
         return back()->with('success', 'Produk berhasil ditambahkan!');
     }
 
-    // Edit Semua Data Produk (via Tombol Edit di Card)
+    // Edit Semua Data Produk
     public function update(Request $request, Product $product)
     {
         $this->authorizeWarehouse($product->warehouse);
@@ -89,14 +93,16 @@ class ProductController extends Controller
             'color' => 'nullable|string|max:50',
             'price' => 'required|numeric|min:0',
             'stock' => 'required|integer|min:0',
-            'photo' => 'nullable|image|mimes:jpg,jpeg,png|max:2048',
+            'photo' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:5120',
         ]);
 
         if ($request->hasFile('photo')) {
-            if ($product->photo) {
+            // Hapus foto lama jika ada
+            if ($product->photo && Storage::disk('public')->exists($product->photo)) {
                 Storage::disk('public')->delete($product->photo);
             }
-            $validated['photo'] = $request->file('photo')->store('products', 'public');
+            // Simpan foto baru dengan kompresi WebP
+            $validated['photo'] = $this->processAndSaveImage($request->file('photo'));
         }
 
         $product->update($validated);
@@ -151,6 +157,34 @@ class ProductController extends Controller
         return view('products.empty-stock', compact('warehouse', 'products'));
     }
 
+    // Helper method untuk kompresi dan konversi gambar ke WebP (Intervention v3)
+    private function processAndSaveImage($file)
+    {
+        // Pastikan folder tujuan ada
+        if (!file_exists(storage_path('app/public/products'))) {
+            mkdir(storage_path('app/public/products'), 0775, true);
+        }
+
+        // Inisialisasi Intervention Image Manager dengan driver GD
+        $manager = new ImageManager(new Driver());
+
+        // Baca file gambar
+        $image = $manager->read($file->getRealPath());
+
+        // Resize gambar agar lebar maksimal 800px (rasio tinggi otomatis)
+        $image->scaleDown(width: 800);
+
+        // Generate nama file unik dengan ekstensi .webp
+        $filename = 'products/' . time() . '_' . uniqid() . '.webp';
+
+        // Konversi ke format WebP dengan kualitas 80 dan simpan
+        $encodedImage = $image->toWebp(80);
+        Storage::disk('public')->put($filename, (string) $encodedImage);
+
+        return $filename;
+    }
+
+    // Helper otorisasi kepemilikan gudang
     private function authorizeWarehouse(Warehouse $warehouse)
     {
         if ($warehouse->user_id !== auth()->id()) {

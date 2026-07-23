@@ -25,7 +25,7 @@ class HistoryController extends Controller
         }
 
         // Tanpa Pagination (Ambil Seluruh Log)
-        $histories = $query->get();
+        $histories = $query->paginate(50)->withQueryString();
 
         return view('histories.index', compact('warehouse', 'histories'));
     }
